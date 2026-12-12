@@ -26,4 +26,23 @@ node bin/station-trace.mjs --help
 同一捕获来自一台设备。开机标签在本文件内不可复用，窗口号在所在开机内不可复用。滑过 32 位边界时仍按前向距离判断，只接受小于半圈的推进。精确重送按最后一帧判定。丢帧和弃用字节打断正在采样的窗口并使当前时间锚失效。校验通过的同序号冲突打断窗口。不同启动周期重新建立 UTC 证据。可信时间最长延伸 900 秒并增加 50 ppm 的计时不确定度。跨锚的窗口报告会单独标明。
 ## 采样和校准
 校准清单由 `schema: 1` 和 `revisions` 组成。每个版本声明设备号、板卡号、适用固件闭区间、校准版本、通道定义和质量阈值。通道按物理顺序排列，包含波长、两项代理量响应、权重和饱和界。示例可以由台架脚本生成。测量先有同窗口遮光读数，随后是 1–5 组顺序亮采，再由封口帧确认。拟合以 1000 微秒曝光为参照。所有设置、帧内容和估计值只适用于自带的合成台架。
+## 站点接管与并行试采
+换记录器时两台机器从相同开机号和采样号重新计数，单写 `boot:cycle` 在并行段无法区分来源。站点案件把每台设备各自的单设备案件、校准清单和原始捕获作为独立 `source` 保管，再叠加只增不改的交接时段登记表。设备级证据（原始开机、周期号、通道字节、光谱结论）仍由各自的单设备案件生成，站点层不合并两台记录器的状态。
+站点案件目录下每代写一个 `station-NNNN.json`，设备案件保存在 `sources/<id>/`。站点提交会核对每个来源的检查点哈希、输入身份和设备号，并拒绝同设备重叠的交接时段；已确认条目不可改写，待确认条目只能翻转为已确认。
+```sh
+node samples/handover-bench.mjs /tmp/handover-bench
+node bin/station-trace.mjs station-ingest --station <dir> --source old --capture <old.capture> --calibration <old.json>
+node bin/station-trace.mjs station-ingest --station <dir> --source new --capture <new.capture> --calibration <new.json>
+node bin/station-trace.mjs handover-register --station <dir> --source old --start <utc-us> --end <utc-us> --confirmed
+node bin/station-trace.mjs handover-register --station <dir> --source new --start <utc-us>
+node bin/station-trace.mjs coverage --station <dir>          # 并行试采中途：新机时段仍待确认
+node bin/station-trace.mjs handover-confirm --station <dir> --handover <id>
+node bin/station-trace.mjs coverage --station <dir>          # 登记新接管时段后重新出表
+```
+交接时间为十进制 UTC 微秒，`--end` 省略表示开放时段。某窗口只有在“完整曝光范围”按两端各自的时钟不确定度保守外扩后，仍整体落在本设备某条**已确认**时段内，才计入 `official` 正式覆盖。其余读数分桶且全部可沿来源追溯：
+- `trial` 可追溯试采：读数本身可用，但归属尚未确认（`handover-unconfirmed`）、窗口骑跨交接边界（`boundary-straddle`）、落在已登记时段之外（`no-registered-period` / `outside-responsibility`）或时间锚不满足正式归属（`timing-unbounded`、`anchor-changed`）。
+- `excluded` 无有效覆盖：读数被质量判退（`reading-rejected:*`）、窗口取消或中断、窗口未结束，或两台设备对同一段曝光同时提出正式覆盖（`conflicting-official-claim`）。
+`coverage` 同时给出按微秒切开的 `segments` 时间轴（`official` / `trial` / `gap` / `conflict`）和 `gaps` 缺口清单；相邻同状态区间合并，正式覆盖出现缺口时表如实断开，试采窗口仍保留来源、捕获哈希和字节偏移。冲突条目附两台设备各自的捕获哈希与 BEGIN 偏移，可分别核对原始证据。
+`station-explain --cycle <boot>:<cycle>` 在同号并存时返回全部持有设备（`ambiguous: true`），加 `--source` 可定位单一来源；每条匹配带原捕获哈希和设备号，旧工单里的旧采样键因此仍能查到原设备和原字节。`station-witness` 必须带 `--source`，再用该设备的原始捕获核对帧字节、摘要与时钟锚。`station-verify` 重放站点链和各来源案件，提供对应捕获与清单时还会从头复算数值证据。
+
 

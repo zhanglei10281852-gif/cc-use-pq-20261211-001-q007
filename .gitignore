@@ -1,3 +1,4 @@
 node_modules/
 *.case/
+*.station/
 *.capture
